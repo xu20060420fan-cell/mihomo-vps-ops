@@ -1,8 +1,8 @@
-# Mihomo VPS Ops · VPS 节点搭建 Skill
+# VPS 节点搭建与自建 VPN 部署 · Mihomo VPS Ops
 
-用于在自己管理的 Linux VPS 上搭建和维护代理节点的 Agent Skill。覆盖 Hysteria 2（HY2）、Xray-core、VLESS Vision、Trojan TLS、Cloudflare CDN / Argo Tunnel，以及 Clash Verge 和 Mihomo 客户端接入。
+用于 Linux VPS 节点搭建、自建 VPN 和代理服务器部署的 Agent Skill。适合从零安装、接入新节点、重建旧节点和故障排查。覆盖 Hysteria 2（HY2）、Xray-core、VLESS Vision、Trojan TLS、Cloudflare CDN / Argo Tunnel，以及 Clash Verge 和 Mihomo 客户端接入。
 
-An Agent Skill for VPS proxy deployment and operations. It guides setup, client configuration, end-to-end verification, and rollback for Mihomo, Hysteria2, Xray, and Cloudflare Tunnel.
+A VPS deployment skill for Linux VPS setup and self-hosted VPN deployment. It guides server provisioning, client configuration, end-to-end verification, and rollback for Mihomo, Hysteria2, Xray, and Cloudflare Tunnel.
 
 ## 能做什么
 
@@ -26,5 +26,3 @@ npx skills add xu20060420fan-cell/mihomo-vps-ops --skill mihomo-vps-ops
 - [部署方式与安全选择](references/deployment-options.md)
 - [从零搭建手册](references/deploy.md)
 - [性能、限速与监控](references/performance.md) · [Komari 监控](references/observability.md)
-
-GitHub 搜索可用 `mihomo vps`、`hysteria2 xray`、`VPS 节点搭建` 或标题 `mihomo-vps-ops`。也可加 `in:name,description,readme` 查询项目资料。
