@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*.log
+/out/
+/runtime/
+/bundles/

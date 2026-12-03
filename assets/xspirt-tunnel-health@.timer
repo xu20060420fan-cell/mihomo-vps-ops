@@ -1,0 +1,13 @@
+# 稳态三分钟一次，避免每台 VPS 同时采样。
+[Unit]
+Description=Sample Xspirt tunnel health every three minutes (%i)
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=3min
+AccuracySec=10s
+RandomizedDelaySec=15s
+Unit=xspirt-tunnel-health@%i.service
+
+[Install]
+WantedBy=timers.target

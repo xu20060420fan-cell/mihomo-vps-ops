@@ -1,0 +1,19 @@
+# 只读采样单个受管隧道，每个实例维护自己的历史窗口。
+[Unit]
+Description=Xspirt tunnel health sample (%i)
+After=network.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=xspirt-tunnel-health-%i
+StateDirectoryMode=0700
+UMask=0077
+EnvironmentFile=/etc/xspirt/tunnel-health/%i.env
+ExecStart=/usr/bin/python3 /usr/local/libexec/xspirt/phase3-health.py tunnel --metrics ${METRICS} --state %S/xspirt-tunnel-health-%i/health.json --label %i $EDGE_ARGUMENTS
+TimeoutStartSec=30s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
