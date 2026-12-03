@@ -1,12 +1,12 @@
 # 客户端
 
-从零生成的新节点直接用 [搭建手册](deploy.md) 给出的每账号客户端文件。下面的五组候选生成器专用于现有东京和洛杉矶组。
+从零生成的新节点直接用 [搭建手册](deploy.md) 给出的每账号客户端文件。将多个节点组合为新独立 profile 时，可显式指定组成员。已有东京和洛杉矶也可使用预设。
 
 ## 定位生效配置
 
 先从用户明确指定的项目或本机客户端读取现有配置。Clash Verge 的运行配置通常在 `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml`。AI 订阅缓存通常在同目录的 `profiles`。用安全的 YAML 解析器按节点名找当前 AI 缓存，避免根据文件名推断。对照当前控制器和缓存的节点名，只打印名称、类型、证书校验开关等非凭据信息。Windows 本地 Mihomo 内核常位于 `C:\Program Files\Clash Verge\verge-mihomo.exe`，以本机实测为准。
 
-生成器针对这个项目要求准确的节点名。名称中的数字是订阅标签，上下行限额以服务端规则为准。遇到缺失或冲突先核对生效订阅和服务器，保留原协议、指纹及证书字段。
+生成器要求节点名与来源一致。下表仅用于已有美日项目，不指定主力节点时才用这个预设。预设的备用节点缺席时只选择来源里确实存在的备用。名称中的数字是订阅标签，上下行限额以服务端规则为准。遇到缺失或冲突先核对生效订阅和服务器，保留原协议、指纹及证书字段。
 
 | 用途 | 现有节点 |
 | --- | --- |
@@ -28,7 +28,13 @@ python -X utf8 (Join-Path $skill 'scripts\build-profile.py') $active $ai --works
 & 'C:\Program Files\Clash Verge\verge-mihomo.exe' -t -d $geoDir -f $out
 ~~~
 
-本项目默认策略组如下。
+新部署或迁移推荐显式列出入组节点。用 `--primary-node` 设置主力，备用用可重复的 `--fallback-node` 按顺序添加。可选 `--udp-node`、`--bulk-node` 和各自的域名规则；不用的组可跳过。AI 组同时提供 `--ai-node` 和允许的 `--ai-domain`，固定节点从普通组隔离。按需要加 `--cn-split`，它才加载国内 Geo 直连规则。在显式模式中，来源的其他节点保留在原 profile。
+
+~~~powershell
+python -X utf8 (Join-Path $skill 'scripts\build-profile.py') $newNode $standby --output $out --workspace-root $workspace --primary-node 'site-a-Vision' --primary-node 'site-a-HY2' --fallback-node 'site-b-Vision' --udp-node 'site-a-HY2'
+~~~
+
+美日预设策略组如下。
 
 - 日本三条直连以 URL 测速择优，容差 25 ms，周期 300 秒。常规海外走有序故障转移组，顺序为日本直连、美国直连、美国 CF、美国 Argo、日本 Argo、瑞典 Argo。
 - AI 域名先匹配固定组，唯一成员为干净 VLESS TCP 线路。避免让普通备用组、负载均衡或 DIRECT 成为已列 AI 域名的回退。用普通未登录 HTTP 请求验证具体站点命中，对其余受限站点逐个验证。
@@ -40,7 +46,7 @@ python -X utf8 (Join-Path $skill 'scripts\build-profile.py') $active $ai --works
 
 1. 对两个配置运行 `mihomo -t`。用独立工作目录、随机回环代理和控制器端口、临时控制器凭据跑常规候选。核对 `/version` 响应，并在结束时关闭第二个内核。
 2. 各测一个国内、AI、普通海外和 Fake-IP 例外域名。用该核心的日志/API 对照出站规则。测试输出不含完整配置和公网 IP。
-3. 仅在隔离副本，将东京三条直连的目标改为本机明确不可达的 TCP/UDP 端点。确认东京请求失败、美国 Vision 通过、故障组选择正确并能获得预期 HTTP 204。需要 UDP 验收时，用实际 HY2 或 XUDP，或从独立的 SOCKS5 UDP 代理向已知授权的 STUN 服务发少量请求。
+3. 仅在隔离副本，将计划内主力的目标改为本机明确不可达的 TCP/UDP 端点。确认主力请求失败、计划内的备用通过、故障组选择正确并能获得预期 HTTP 204。需要 UDP 验收时，用实际 HY2 或 XUDP，或从独立的 SOCKS5 UDP 代理向已知授权的 STUN 服务发少量请求。
 4. TUN 的网卡接管、校园解析、真实局域网访问、游戏与 IPv6 单列验收。在实际启用前，语法通过只代表内核接受字段。单次 STUN 回包代表该流可达，NAT 映射类型用同一 UDP socket 对两个受控目的地址另测。
 5. 现网切换时保留原 profile、系统代理和 TUN 开关记录。失败时切回并复测原业务。
 

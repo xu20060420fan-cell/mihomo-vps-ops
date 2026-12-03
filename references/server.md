@@ -1,5 +1,7 @@
 # 服务端与监控
 
+Komari 部署、主题和设备展示读 [监控面板](observability.md)。协议容量、时段和队列变更读 [性能与容量](performance.md)。以下美日数值为项目预设，现场先核验。
+
 ## HY2 与在线统计
 
 通过用户已有 SSH 访问核对东京、洛杉矶实际主机和服务，不从旧节点标签推导机器或端口。定向检查 `systemctl` 的服务状态，`ss` 的监听，以及 `sudo nft -t list table inet xspirt_hy2_rate` 的入出站限速。核对 `date +%z` 与北京时间换算，再判断规则覆盖。检查 BBR 和默认队列用 `sysctl -n net.ipv4.tcp_congestion_control net.core.default_qdisc`，活跃网卡上的队列用 `tc qdisc show dev` 确认。

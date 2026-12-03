@@ -140,7 +140,7 @@ def make_bundle(options):
                             "password": auth[u]["trojan"], "udp": True})
         if "hy2" in protocols:
             proxies.append({**common, "name": f"{options.name}-HY2", "type": "hysteria2", "port": options.hy2_port,
-                            "password": f"{u}:{auth[u]['hy2']}"})
+                            "password": f"{u}:{auth[u]['hy2']}", "udp": True})
         if options.ws_domain:
             proxies.append({
                 "name": f"{options.name}-Argo", "type": "vless", "server": options.ws_domain,

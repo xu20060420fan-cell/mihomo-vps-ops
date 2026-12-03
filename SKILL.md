@@ -13,7 +13,7 @@ description: Plan, build, deploy, verify, and roll back authorized Linux VPS pro
 
 ## 2. 核对现场并落定方案
 
-按 [搭建手册](references/deploy.md) 核对主机指纹、SSH 和 sudo、系统及架构、端口、防火墙、已运行服务、域名与证书，区分用户提供、工具实测和待确认的事实。普通入站与固定 AI 出站分别设计。现有 3x-ui 管理的入站由面板配置，独立入站可以交给 systemd。
+先从 [安全部署分支](references/deployment-options.md) 选择直连、3x-ui、Cloudflare CDN、Named Tunnel、固定 AI 或并行迁移，再按 [搭建手册](references/deploy.md) 核对主机指纹、SSH 和 sudo、系统及架构、端口、防火墙、已运行服务、域名与证书，区分用户提供、工具实测和待确认的事实。普通入站与固定 AI 出站分别设计。现有 3x-ui 管理的入站由面板配置，独立入站可以交给 systemd。
 
 给出逐台域名、TCP/UDP 端口、协议、配置所有者、发布和回退办法。仅生成、只读和上线分别按用户授予的范围进行。已明确授权的常规步骤可直接继续；涉及既有 Web、反代、主机防火墙或云安全组的调整时，先给出实际差异和 SSH 保活方法，确认后执行。
 
@@ -21,5 +21,6 @@ description: Plan, build, deploy, verify, and roll back authorized Linux VPS pro
 
 - 用 [节点生成器](scripts/build-node.py) 生成服务端配置和每账号 Mihomo 文件。使用新私有目录，凭据不进入 Git 或交接报告。独立部署使用 [安装脚本](scripts/install-node.sh) 和随附的 systemd 模板。DNS、证书、3x-ui 和 Tunnel 的分支见 [搭建手册](references/deploy.md)。
 - 分开核对配置语法、TLS 证书、服务与监听，以及真实客户端的协议认证与请求。HY2 要有真实 UDP 协议连接，Tunnel 同时查本机 connector 与外部端到端。按授权切流；验证失败时回退本次变更并复测原入口。
+- 有性能、限速或公平性要求时读 [性能与容量](references/performance.md)。配置 Komari、Gloria Universe 或显示设备统计时读 [监控面板](references/observability.md)。
 - 用 [客户端集成](references/client.md) 接入订阅、自动选择和备用组。AI 保持单一固定出口，并按准许的域名验证。整个项目的维护检查见 [服务端与监控](references/server.md)。
-- 交付应写出实际完成的阶段、各协议的验证结果、客户端文件位置、证书续期和回退命令。尚未运行的命令、已生成的配置和真正上线的服务分开报告。只要求排障时做指定的只读检查。
+- 交付应写出实际完成的阶段、各协议的验证结果、客户端文件位置、证书续期和回退命令。尚未运行的命令、已生成的配置和真正上线的服务分开报告。只要求排障时做指定的只读检查。涉及既有美日项目时，可用 [历史与证据索引](references/project-history.md) 核对过去做法和待验收项。

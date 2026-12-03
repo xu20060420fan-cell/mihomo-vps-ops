@@ -1,6 +1,6 @@
 # 从零搭建节点
 
-先完成 [部署问卷](intake.md)，核对授权范围和已有信息。只在用户明确请求独立实例时运行安装器。
+先完成 [部署问卷](intake.md)，核对授权范围和已有信息，再按 [安全部署分支](deployment-options.md) 选择实际拓扑。只在用户明确请求独立实例时运行安装器。
 
 ## 1. 现场盘点与拓扑
 
@@ -79,16 +79,16 @@ sudo ss -lntup
 
 先读取现有的主控版号与官方多节点能力，保留原有单一管理员入口，确认用户允许在远端运行仅私网可达的节点面板。主控按远端 API 配置节点，启用 TLS 校验，优先使用满足任务范围的 token 或 mTLS。实际导入入站前备份数据库，逐项配置监听端口、TLS 证书、账号与流控，确认对应版本能管理哪些远端写入操作。由面板控制的入站通过面板或其 API 更新。同机独立 HY2 则按明确分工维护。见 [3x-ui 主控及多节点](https://github.com/MHSanaei/3x-ui/blob/main/docs/content/docs/en/operations/multi-node.mdx)。
 
-### 可选 Cloudflare Tunnel
+### 可选 Cloudflare CDN 或 Tunnel
 
-生成器给出 `server/cloudflared-ingress.yaml`。本地管理的专用 tunnel 将对应主机规则放在其 404 catch-all 前。远程管理的 tunnel 在 Dashboard 内新增 HTTPS 主机路由，源站填 `http://127.0.0.1:<ws_port>`。明确核对当前 connector 运行在哪台机器，WebSocket 路径匹配 client 文件。保留正在使用的其他 ingress。对本地管理的文件先运行 `cloudflared tunnel ingress validate`，再按授权更新。只在实测该 WebSocket 入口成功后加进普通备用组。
+仅接 CDN 时，复用已确认的 Nginx/Caddy TLS 源站与生成的回环 WebSocket 入站，配置步骤在 [安全部署分支](deployment-options.md)。使用 Named Tunnel 时，生成器给出 `server/cloudflared-ingress.yaml`。本地管理的专用 tunnel 将对应主机规则放在其 404 catch-all 前。远程管理的 tunnel 在 Dashboard 内新增 HTTPS 主机路由，源站填 `http://127.0.0.1:<ws_port>`。明确核对当前 connector 运行在哪台机器，WebSocket 路径匹配 client 文件。保留正在使用的其他 ingress。对本地管理的文件先运行 `cloudflared tunnel ingress validate`，再按授权更新。只在实测该 WebSocket 入口成功后加进普通备用组。
 
 ## 5. 客户端、验收和切流
 
 - 直连先在使用端核对解析和 TLS。用 `openssl s_client -connect "$domain:$vision_port" -servername "$domain" -verify_hostname "$domain" -verify_return_error` 确认证书，通过后再测真实协议。实际 TCP 握手和真实代理会话分开记录。
 - 为 Mihomo 用户交付对应账号文件。如果用户采用其他客户端，核对其版本与协议支持，再在用户指定的私有渠道提供对应的服务器、端口、验证域名、流控、WebSocket 参数和该账号凭据。用当前 Mihomo 的 `-t` 验证生成的 client 文件。再从真实网络在独立 profile 测 Vision、Trojan 和 HY2 的认证、HTTPS 请求、UDP 和连接关闭。HY2 UDP 需要真实客户端握手和数据请求。
 - 用一个临时正确账号和一个错误凭据验证认证路径，只保留脱敏结论。可选 Argo 验证 WebSocket 和客户端 HTTPS；AI 验证批准域名确实走指定出口、未授权域名失败、地址与预期一致。
-- 常规节点通过后，再合并到当前客户端的普通节点组、测速择优组和备用组。AI 独立控制，按明确规则固定。已有东京、洛杉矶节点的整合方式见 [客户端](client.md)。
+- 常规节点通过后，再合并到当前客户端的普通节点组、测速择优组和备用组。AI 独立控制，按明确规则固定。新节点和已有东京、洛杉矶预设的整合方式见 [客户端](client.md)。
 - 记录变更项、监听、续期、实际客户端结果和回滚。换证书或迁机时优先用新实例并行验证，再将订阅指向新节点，观察稳定后才停旧实例。
 
 配置来源见 [Hysteria 2 服务端配置](https://v2.hysteria.network/docs/advanced/Full-Server-Config/)、[Xray VLESS](https://xtls.github.io/en/config/inbounds/vless.html) 和 [Trojan](https://xtls.github.io/en/config/inbounds/trojan.html)。
