@@ -83,6 +83,16 @@ sudo ss -lntup
 
 仅接 CDN 时，复用已确认的 Nginx/Caddy TLS 源站与生成的回环 WebSocket 入站，配置步骤在 [安全部署分支](deployment-options.md)。使用 Named Tunnel 时，生成器给出 `server/cloudflared-ingress.yaml`。本地管理的专用 tunnel 将对应主机规则放在其 404 catch-all 前。远程管理的 tunnel 在 Dashboard 内新增 HTTPS 主机路由，源站填 `http://127.0.0.1:<ws_port>`。明确核对当前 connector 运行在哪台机器，WebSocket 路径匹配 client 文件。保留正在使用的其他 ingress。对本地管理的文件先运行 `cloudflared tunnel ingress validate`，再按授权更新。只在实测该 WebSocket 入口成功后加进普通备用组。
 
+**走 Cloudflare 的 WebSocket 入站必须显式锁 `alpn: ["http/1.1"]`。** 客户端用 uTLS chrome 指纹时默认先协商 ALPN h2，而 Cloudflare 在 HTTP/2 下不受理 WebSocket 升级请求，会直接返回 400 Bad Request，表现为节点完全连不上。在服务端 `tlsSettings.alpn` 和客户端 `alpn` 两边同时写死 `http/1.1`；base64 订阅链接要同步带 `alpn=http%2F1.1`，否则只有 yaml 客户端能用。改完用 `curl --http1.1` 打边缘，确认返回 `101 Switching Protocols`。
+
+## 4.1 没有 systemd 的环境（容器、沙盒）
+
+容器与沙盒里没有 systemd，`systemctl` 不可用，服务不会开机自启。用守护脚本替代：脚本循环里依次拉起各服务，进程退出即重启；要重启某个服务时杀掉对应进程（例如 `pkill -x x-ui`）让守护脚本重新拉起，比改 `systemctl` 调用更通用。注意沙盒内 `ip_unprivileged_port_start` 常为 0，低端口可直接监听；同时这类环境通常没有 `CAP_NET_ADMIN`，**nftables/iptables 在容器内不可用，限速规则要放在有权限的宿主机或转发节点上**。沙盒只有单个公网入口端口时，该端口给 SSH 用，其余协议要在平台控制台申请端口映射；能拿到独立公网 IPv4 的机器优先，端口映射需要另找中转，中转会长期吃掉中转机的带宽。
+
+## 4.2 3x-ui 3.12 的写库细节
+
+面板把入站和账号拆在三张表：`clients`（账号）、`client_inbounds`（账号与入站的关联）、`client_traffics`（流量与开关），而 `inbounds.settings.clients` 只是空镜像，真正生效的账号列表由前两张表生成。写库后必须重启面板才重建 `bin/config.json`，否则配置不生效；重启后读 `/usr/local/x-ui/bin/config.json` 校验实际监听与账号数量。计量与流控面板的 API 入站只监听 `127.0.0.1`，统计走面板内部轮询 xray 的 stats API。给每个协议单独建账号（账号名形如 `p<套餐>-<区>-<协议>`），这样新增协议能自动纳入额度统计和封禁，不用改硬编码列表。
+
 ## 5. 客户端、验收和切流
 
 - 直连先在使用端核对解析和 TLS。用 `openssl s_client -connect "$domain:$vision_port" -servername "$domain" -verify_hostname "$domain" -verify_return_error` 确认证书，通过后再测真实协议。实际 TCP 握手和真实代理会话分开记录。

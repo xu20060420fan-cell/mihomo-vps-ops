@@ -2,6 +2,13 @@
 
 从零生成的新节点直接用 [搭建手册](deploy.md) 给出的每账号客户端文件。将多个节点组合为新独立 profile 时，可显式指定组成员。已有东京和洛杉矶也可使用预设。
 
+## 自动选择与订阅刷新
+
+- **自动选择只用内核原生 `url-test`**：`type: url-test`，`url` 用 204 探针，`interval` 600 秒、`tolerance` 50、`timeout` 5000、`lazy: true`。内核按周期自行探测并缓存结果，切换时直接读缓存，不会有停顿。用脚本在切换时逐个探活，每次切换都会卡一下，这是明确要避免的做法。
+- 上层 `节点选择` 做成 `select`，第一项放 `自动选择`，其余是各节点；`GLOBAL` 组单独存在，供全局模式使用。规则模式保留国内直连、国外走 `节点选择`。
+- **订阅要能被客户端自动刷新**：订阅响应带 `Profile-Update-Interval: 24`（小时），客户端就会每 24 小时自动更新；带 `subscription-userinfo`（`upload/download/total/expire`）时，客户端界面能显示剩余流量。服务端同时把 `Cache-Control: no-store` 关掉缓存，避免客户端拿到旧文件。服务端在封禁或恢复后要立刻重新生成订阅文件，这样用户下次刷新就能看到变化，不必等到定时器。
+- 订阅里的 `dns` 段用 fake-ip + DoH + `respect-rules`，并保留 `proxy-server-nameserver`；`profile.store-selected: true` 让客户端记住选择。`unified-delay` 与 `tcp-concurrent` 打开。
+
 ## 定位生效配置
 
 先从用户明确指定的项目或本机客户端读取现有配置。Clash Verge 的运行配置通常在 `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml`。AI 订阅缓存通常在同目录的 `profiles`。用安全的 YAML 解析器按节点名找当前 AI 缓存，避免根据文件名推断。对照当前控制器和缓存的节点名，只打印名称、类型、证书校验开关等非凭据信息。Windows 本地 Mihomo 内核常位于 `C:\Program Files\Clash Verge\verge-mihomo.exe`，以本机实测为准。
@@ -10,10 +17,13 @@
 
 | 用途 | 现有节点 |
 | --- | --- |
-| 东京直连 | `日本-10M-Vision`、`日本-10M-HY2`、`日本-7M-TLS` |
-| 洛杉矶直连 | `美国-6M-Vision`、`美国-15M-HY2`、`美国-7M-TLS` |
-| 备用 | `美国-4M-CF`、`美国-Argo`、`日本-Argo`、`瑞典-Argo` |
+| 东京直连 | `日本-Vision`、`日本-TLS`、`日本-HY2` |
+| 洛杉矶直连 | `美国-Vision`、`美国-TLS`、`美国-HY2` |
+| 备用 | `美国-CF-WS`、`美国-Argo`、`日本-Argo` |
+| 新加坡（容器/沙盒，需控制台开端口后才有公网入口） | `新加坡-Vision`、`新加坡-TLS`、`新加坡-HY2` |
 | AI 固定 | `XSPIRT-干净IP-TCP`，其路由按服务端许可的目标核验 |
+
+节点名随重建会变，预设表只作起点；每次都以服务器上实际存在的节点名为准。带速率数字的老名字（`日本-10M-Vision` 一类）已废弃，现行命名不带速率后缀，速率由服务端规则决定。
 
 ## 生成并验证候选
 

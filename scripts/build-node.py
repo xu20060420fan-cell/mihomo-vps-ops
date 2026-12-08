@@ -130,6 +130,7 @@ def make_bundle(options):
                 **common, "name": f"{options.name}-{'AI' if options.ai_egress else 'Vision'}", "type": "vless",
                 "port": options.vision_port, "uuid": auth[u]["vision"], "network": "tcp", "tls": True, "flow": VISION,
                 "servername": options.domain, "udp": not bool(options.ai_egress),
+                "client-fingerprint": "chrome",
             }
             vision.pop("sni")
             if not options.ai_egress:
@@ -137,21 +138,52 @@ def make_bundle(options):
             proxies.append(vision)
         if "trojan" in protocols:
             proxies.append({**common, "name": f"{options.name}-TLS", "type": "trojan", "port": options.trojan_port,
-                            "password": auth[u]["trojan"], "udp": True})
+                            "password": auth[u]["trojan"], "udp": True,
+                            "client-fingerprint": "chrome", "alpn": ["http/1.1"]})
         if "hy2" in protocols:
-            proxies.append({**common, "name": f"{options.name}-HY2", "type": "hysteria2", "port": options.hy2_port,
-                            "password": f"{u}:{auth[u]['hy2']}", "udp": True})
+            hy2_client = {**common, "name": f"{options.name}-HY2", "type": "hysteria2", "port": options.hy2_port,
+                          "password": f"{u}:{auth[u]['hy2']}", "udp": True}
+            # 客户端也声明同样的上下行，别让客户端按链路能力往满速发
+            if options.hy2_session_mbps:
+                hy2_client["up"] = f"{options.hy2_session_mbps} Mbps"
+                hy2_client["down"] = f"{options.hy2_session_mbps} Mbps"
+            proxies.append(hy2_client)
         if options.ws_domain:
             proxies.append({
                 "name": f"{options.name}-Argo", "type": "vless", "server": options.ws_domain,
                 "servername": options.ws_domain, "port": 443, "uuid": auth[u]["ws"], "network": "ws",
                 "tls": True, "skip-cert-verify": False, "udp": False,
+                # 走 Cloudflare 的 WS 必须锁 http/1.1：uTLS 默认先协商 ALPN h2，
+                # 而 CF 在 HTTP/2 下不受理 WebSocket 升级，会直接返回 400。
+                "client-fingerprint": "chrome", "alpn": ["http/1.1"],
                 "ws-opts": {"path": options.ws_path, "headers": {"Host": options.ws_domain}},
             })
+        group_names = [p["name"] for p in proxies]
+        groups = [
+            # 自动选择用内核原生 url-test，结果由内核缓存，切换时不会卡
+            {"name": "自动选择", "type": "url-test", "proxies": group_names,
+             "url": "https://www.gstatic.com/generate_204", "interval": 600, "tolerance": 50,
+             "timeout": 5000, "lazy": True},
+            {"name": "节点选择", "type": "select", "proxies": ["自动选择"] + group_names},
+            {"name": "GLOBAL", "type": "select", "proxies": ["自动选择"] + group_names},
+        ]
+        rules = ["MATCH,节点选择"]
+        if not options.ai_egress:
+            rules = ["GEOSITE,cn,DIRECT", "GEOIP,CN,DIRECT", "MATCH,节点选择"]
         profile = {
             "mixed-port": 7897, "allow-lan": False, "mode": "rule", "proxies": proxies,
-            "proxy-groups": [{"name": "节点选择", "type": "select", "proxies": [p["name"] for p in proxies]}],
-            "rules": ["MATCH,节点选择"],
+            "unified-delay": True, "tcp-concurrent": True,
+            "profile": {"store-selected": True},
+            "dns": {
+                "enable": True, "ipv6": False, "enhanced-mode": "fake-ip", "fake-ip-range": "198.18.0.1/16",
+                "fake-ip-filter": ["*.lan", "*.local", "localhost.ptlogin2.qq.com"],
+                "default-nameserver": ["223.5.5.5", "119.29.29.29"],
+                "proxy-server-nameserver": ["223.5.5.5", "119.29.29.29"],
+                "nameserver": ["https://1.1.1.1/dns-query", "https://dns.google/dns-query"],
+                "respect-rules": True,
+            },
+            "proxy-groups": groups,
+            "rules": rules,
         }
         outputs[f"client/{u}.yaml"] = yaml.safe_dump(profile, allow_unicode=True, sort_keys=False)
     if xray["inbounds"]:

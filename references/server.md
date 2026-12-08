@@ -34,7 +34,7 @@ Komari 网卡吞吐、HY2 在线会话 / 客户端实例、Xray 活跃连接或�
 $pipe = [IO.Directory]::GetFiles('\\.\pipe\') |
   Where-Object { $_ -match 'verge-mihomo-production' } | Select-Object -First 1
 $state = Join-Path $env:LOCALAPPDATA 'Xspirt\health.json'
-python -X utf8 (Join-Path $skill 'scripts\phase3-health.py') mihomo --pipe $pipe --state $state --node '日本-10M-Vision' --node '日本-7M-TLS'
+python -X utf8 (Join-Path $skill 'scripts\phase3-health.py') mihomo --pipe $pipe --state $state --node '日本-Vision' --node '日本-TLS'
 ~~~
 
 ~~~bash
@@ -49,3 +49,12 @@ Linux 实际部署时选权限受控的状态目录。报告的 `probe_failure_p
 在用户明确要求上线后，将 `scripts/phase3-health.py` 放到 `/usr/local/libexec/xspirt/phase3-health.py`，部署 `assets/xspirt-tunnel-health@.service` 与 `.timer`。在 `/etc/xspirt/tunnel-health/<实例>.env` 设置 `METRICS=http://127.0.0.1:<实测端口>`，以及可选的受管公网健康入口 `EDGE_ARGUMENTS="--edge https://status.example.com/healthz --edge-status 204"`。先运行 `systemd-analyze verify`，再单次启动对应的服务实例查看 JSON、`/ready` 与 HA 数，最后启用定时器并检查下一次执行时间。若只是验证模板，用临时目录和只读采样，不注册 unit。
 
 先读取现有服务重启配置，本项目两台曾已设 `Restart=on-failure`。如果核对后发现缺失且已获授权，可使用 [进程恢复样板](../assets/cloudflared-restart.conf)。如明确要求调整传输，核对当前实际协议和环境变量；仅在批准的维护窗口使用对应 `cloudflared-transport-auto.conf` drop-in 小步验证，确认 connector/业务入口都恢复后收尾。现网已稳定的固定 HTTP/2 有明确用处，改变前需拿到当前网络证据。若失败，仅撤销本次 drop-in 并复测。客户端常规故障转移使用既有备用线路，AI 保持单固定出口。参考 [Cloudflare 隧道指标](https://developers.cloudflare.com/tunnel/observability/) 和 [故障排查](https://developers.cloudflare.com/tunnel/troubleshooting/)。
+
+## 跨服额度合计
+
+套餐额度按「所有启用区域、所有协议的流量之和」计算，主控机房汇总各区数据后统一判定，超额同时断开该套餐在各区的账号，回落后自动恢复。
+
+- **计量对象要数据化**。清单文件里记录每个套餐在每个区的每个协议的凭据，统计与封禁都从清单推导，新增协议或新增区域自动纳入，不要维护硬编码的账号列表。账号命名统一为 `p<套餐>-<区>-<协议>`，这样跨服汇总时两边能对上同一把钥匙。
+- **主控与各区的通道要能穿透对方的接入限制**。常规 VPS 之间用受限密钥的 SSH 即可；容器与沙盒的网关常按来源 IP 或控制台登记的密钥放行，反向不一定通。这种情况下改成「从区侧主动推送到主控、主控只下发开关文件」的单向通道：区侧定时把自己的流量上报给主控，并拉取主控写的开关文件后应用。断开的生效时间由上报周期决定，通常在十几秒内。
+- **用量要能展示**。主控把每个套餐的已用与总额写成小文件放到订阅服务能读到的位置，订阅响应带 `subscription-userinfo` 头，客户端界面直接显示剩余流量。封禁或恢复后立刻重新生成订阅文件，用户下一次刷新就能看到节点变化。
+- **额度执行器要幂等**：把「上次是否已封禁」落盘，重启后不会重复断开或误恢复。
