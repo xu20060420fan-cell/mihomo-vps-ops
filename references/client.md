@@ -2,12 +2,18 @@
 
 从零生成的新节点直接用 [搭建手册](deploy.md) 给出的每账号客户端文件。将多个节点组合为新独立 profile 时，可显式指定组成员。已有东京和洛杉矶也可使用预设。
 
-## 自动选择与订阅刷新
+## 自动选择、多客户端兼容与订阅刷新
 
-- **自动选择只用内核原生 `url-test`**：`type: url-test`，`url` 用 204 探针，`interval` 600 秒、`tolerance` 50、`timeout` 5000、`lazy: true`。内核按周期自行探测并缓存结果，切换时直接读缓存，不会有停顿。用脚本在切换时逐个探活，每次切换都会卡一下，这是明确要避免的做法。
-- 上层 `节点选择` 做成 `select`，第一项放 `自动选择`，其余是各节点；`GLOBAL` 组单独存在，供全局模式使用。规则模式保留国内直连、国外走 `节点选择`。
-- **订阅要能被客户端自动刷新**：订阅响应带 `Profile-Update-Interval: 24`（小时），客户端就会每 24 小时自动更新；带 `subscription-userinfo`（`upload/download/total/expire`）时，客户端界面能显示剩余流量。服务端同时把 `Cache-Control: no-store` 关掉缓存，避免客户端拿到旧文件。服务端在封禁或恢复后要立刻重新生成订阅文件，这样用户下次刷新就能看到变化，不必等到定时器。
-- 订阅里的 `dns` 段用 fake-ip + DoH + `respect-rules`，并保留 `proxy-server-nameserver`；`profile.store-selected: true` 让客户端记住选择。`unified-delay` 与 `tcp-concurrent` 打开。
+- **客户端解耦（不只支持 Mihomo）**：服务端跑的是标准 Xray + Hysteria2 + Cloudflare Tunnel，不依赖 Mihomo。交付订阅时应同时提供：
+  1. **Clash / Mihomo YAML**（Clash Verge、FlClash、Clash Meta for Android、Stash）；
+  2. **Base64 标准 URI（`.txt`）**（Shadowrocket、v2rayN、v2rayNG、Happ、Loon）：节点备注 `#...` 必须做 URL 编码，WS 节点必须带 `alpn=http%2F1.1`，HY2 链接补齐 `alpn=h3&upmbps=...&downmbps=...`。
+- **极简单一标签策略组**：界面只展示唯一的 `节点选择`（`type: select`），第一项放 `自动选择`，后面按低延迟优先排列所有节点，用户点哪个就锁定哪个；底层 `自动选择`（`type: url-test`）设 `hidden: true`、`expected-status: 204`、`interval: 300`、`tolerance: 20`、`timeout: 5000`、`max-failed-times: 2`、`lazy: true`。不要平铺多个可见的 `url-test`/`fallback` 标签（手机端在自动组里无法手动点选节点）。
+- **DNS 与规则零延迟规范**：
+  - `fake-ip-filter` 必须排除所有代理节点域名及常见 NTP/STUN/系统连通性检测域；
+  - `proxy-server-nameserver`、`direct-nameserver` 与 `nameserver-policy: {geosite:cn,private}` 统一使用国内 DoH 并显式加 `#DIRECT` 后缀（防止用户在全局模式下把国内 DoH 送进代理绕行）；
+  - `GEOIP,LAN,DIRECT,no-resolve` 与 `GEOIP,CN,DIRECT,no-resolve` 必须带 `no-resolve`，否则每次访问海外站都会先同步做一次海外 DoH 解析，彻底破坏 Fake-IP 零延迟优势。
+  - 若节点无 IPv6 出口，客户端务必关闭 `ipv6: false`，Windows TUN 栈优先用 `mixed` 而非老旧 `mips`。
+- **订阅自动刷新与手机端 100G 额度头**：订阅服务端使用 `HTTP/1.1` 返回 `Profile-Update-Interval: 24`、`Cache-Control: no-store` 与标准大小写 `Subscription-Userinfo: upload=0; download=<used>; total=<total>`（**不要带 `expire=0`**，部分手机客户端遇 `expire=0` 会隐藏总量上限）。若存在订阅镜像（如东京 nginx），镜像侧同样必须透传/生成完整订阅响应头。
 
 ## 定位生效配置
 

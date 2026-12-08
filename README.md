@@ -1,8 +1,10 @@
-# VPS 节点搭建与自建 VPN 部署 · Mihomo VPS Ops
+# VPS 节点搭建与多客户端自建代理运维 · Mihomo VPS Ops
 
-用于 Linux VPS 节点搭建、自建 VPN 和代理服务器部署的 Agent Skill。适合从零安装、接入新节点、重建旧节点和故障排查。覆盖 Hysteria 2（HY2）、Xray-core、VLESS Vision、Trojan TLS、Cloudflare CDN / Argo Tunnel，以及 Clash Verge 和 Mihomo 客户端接入。
+用于 Linux VPS / 容器沙盒节点搭建、自建代理与多客户端订阅运维的 Agent Skill。**服务端采用 Xray-core（3x-ui）+ Hysteria 2 + Cloudflare CDN/Argo + Linux `tc CAKE` 公平队列整形（服务端与客户端完全解耦）**；客户端同时支持 **Mihomo / Clash（Clash Verge、FlClash、Clash Meta for Android）**、**Base64 标准 URI（Shadowrocket、v2rayN、v2rayNG、Happ、Loon、Stash）** 及 **sing-box**。
 
-A VPS deployment skill for Linux VPS setup and self-hosted VPN deployment. It guides server provisioning, client configuration, end-to-end verification, and rollback for Mihomo, Hysteria2, Xray, and Cloudflare Tunnel.
+> 说明：仓库名保留 `mihomo-vps-ops` 以兼容已有安装命令；**Mihomo 只是客户端内核之一**，服务端并不运行 Mihomo，非 Mihomo 用户同样可直接按本手册生成标准 Base64 URI 订阅或 sing-box 配置接入。
+
+A client-agnostic Linux VPS & container proxy deployment skill. Server stack: **Xray-core (VLESS Vision / Trojan / WS) + Hysteria 2 + Cloudflare Tunnel + `tc CAKE`**. Client outputs: **Mihomo/Clash YAML**, **Base64 URI (`vless://`, `trojan://`, `hysteria2://` for Shadowrocket / v2rayN / v2rayNG / Happ / Loon / Stash)**, and **sing-box**.
 
 ## 能做什么
 

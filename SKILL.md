@@ -1,6 +1,6 @@
 ---
 name: mihomo-vps-ops
-description: Plan, build, deploy, verify, and roll back authorized Linux VPS proxy nodes with Hysteria 2, Xray VLESS Vision and Trojan TLS, optional Cloudflare Tunnel, fixed AI egress, and Mihomo client profiles. Use when asked to 搭建节点, 新 VPS 接入, 加节点, 重建节点, generate subscriptions, or troubleshoot an existing deployment.
+description: Plan, build, deploy, verify, and roll back authorized Linux VPS or container proxy nodes with Xray (VLESS Vision, Trojan TLS, WS), Hysteria 2, Cloudflare Tunnel, tc CAKE shaping, and multi-client subscriptions (Mihomo/Clash, Shadowrocket, v2rayN/v2rayNG, Happ, sing-box). Use when asked to 搭建节点, 新 VPS 接入, 加节点, 重建节点, generate subscriptions, or troubleshoot an existing deployment.
 ---
 
 # VPS 节点搭建与运维
@@ -25,10 +25,11 @@ description: Plan, build, deploy, verify, and roll back authorized Linux VPS pro
 - 用 [客户端集成](references/client.md) 接入订阅、自动选择和备用组。AI 保持单一固定出口，并按准许的域名验证。整个项目的维护检查见 [服务端与监控](references/server.md)。
 - 交付应写出实际完成的阶段、各协议的验证结果、客户端文件位置、证书续期和回退命令。尚未运行的命令、已生成的配置和真正上线的服务分开报告。只要求排障时做指定的只读检查。涉及既有美日项目时，可用 [历史与证据索引](references/project-history.md) 核对过去做法和待验收项。
 
-## 4. 三条硬约束（踩过的坑，不再重复）
+## 4. 四条硬约束（踩过的坑，不再重复）
 
-1. **切换路径里不插脚本**。自动选择、测速择优、故障转移一律用客户端内核原生能力（`url-test` / `fallback` / `load-balance`）。用脚本在切换时逐个探活，会让每次切换都卡一下。采样脚本只能用于离线取证，不能进切换链路。
-2. **限速只走内核和协议服务端**。服务端用 nftables/htb/tc 按来源 IP 与时段聚合整形，HY2 另配服务端 `bandwidth`；不在服务器上跑轮询脚本做限流。限速是否生效要看内核计数器，不是看配置写没写。
-3. **测延迟前先确认测量路径**。本机开着 TUN 且 DNS 走 fake-ip 时，直连探测会被套上第二层代理，量出来的延迟是假的。做单跳测量前先给目标 IP 加绕过 TUN 的路由，或临时停用 TUN。
+1. **切换路径里不插脚本，策略组保持极简**。自动择优一律用客户端内核原生 `url-test`；界面只保留一个主 `select` 标签（首项放 `自动选择`，其余节点全部可手动点选锁定），底层 `url-test` 设 `hidden: true`，避免手机端出现多个不可手选的只读标签。
+2. **TCP 限速用 `tc CAKE` 整形，禁止用 `nftables` 小 burst 硬丢包**。`nftables limit rate over ... burst 64KB drop` 是无状态硬丢包，在国际高 RTT 链路上会造成 >60% 丢包、TCP RTO 延迟飙升并白烧流量；应改用 `tc qdisc cake`（`dual-dsthost` + ECN + 分时带宽）配合 HY2 服务端原生 `bandwidth`。
+3. **HY2 额度统计必须持久化增量账本**。Hysteria2 的 `/traffic` 接口仅存内存，重启服务或容器即清零；必须在本地落盘单调增量账本（如 `hy2-ledger.json`），否则超额重启后会瞬间清零并被自动解封。
+4. **测延迟前先确认测量路径与 DNS `#DIRECT`**。订阅里 `fake-ip-filter` 必须包含节点域名，国内/节点 DoH 必须带 `#DIRECT` 后缀（防全局模式绕行），`GEOIP,CN,DIRECT` 必须带 `no-resolve`（防破坏 Fake-IP 零延迟）。
 
-新增区域或新增协议时，计量与停用对象要数据化（清单驱动），让新协议自动纳入额度统计和封禁，不要每加一种协议就改一遍硬编码列表。
+新增区域或新增协议时，计量与停用对象要数据化（清单驱动），让新协议自动纳入额度统计、封禁与每日备份；服务端与客户端解耦，除 Mihomo YAML 外同时交付标准 URL 编码的 Base64 URI 供 Shadowrocket / v2rayN / v2rayNG / Happ 等非 Mihomo 客户端使用。
