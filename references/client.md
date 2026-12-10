@@ -4,9 +4,16 @@
 
 ## 多客户端兼容与响应头规范
 
-1. **同时输出双格式订阅**：
+1. **同时输出三格式订阅**：
    - **Clash / Mihomo YAML**：兼容 Clash Verge、FlClash、Clash Meta for Android、Stash；
-   - **Base64 标准 URI（`.txt`）**：兼容 Shadowrocket、v2rayN、v2rayNG、Happ、Loon；节点备注 `#...` 必须 URL 编码，Cloudflare WS/Argo URI 必须显式带 `alpn=http%2F1.1`，HY2 URI 补齐 `alpn=h3&upmbps=...&downmbps=...`。
+   - **Base64 标准 URI（`.txt`）**：兼容 Shadowrocket、v2rayN、v2rayNG、Happ、Loon；节点备注 `#...` 必须 URL 编码，Cloudflare WS 带 `alpn=http%2F1.1`、XHTTP 带 `type=xhttp&mode=auto&alpn=h2%2Chttp%2F1.1`，REALITY 带 `security=reality&pbk=...&sid=...&sni=...&fp=chrome&flow=xtls-rprx-vision`，HY2 补齐 `alpn=h3&upmbps=...&downmbps=...` 与跳跃端口 `&mport=40000-49999`；
+   - **sing-box 1.11+ JSON（`-singbox.json`）**：提供标准 `selector` + `urltest`、`hysteria2`（`server_ports: ["40000:49999"]`, `hop_interval: "30s"`）及 `rule_set` 远程 CN 分流规则；对 sing-box 暂不原生支持的传输（如 `xhttp`）自动跳过，改由通用 Argo WS 兜底，保证配置无报错导入。
+
+## Xray 26+ REALITY、XHTTP 与端口跳跃关键互操作项
+
+- **Xray 26+ REALITY 连接 Mihomo 必开后量子混合密钥**：Xray 26.x REALITY 与 Mihomo 1.19+ 配合时，`reality-opts` 必须显式配置 `support-x25519mlkem768: true`，否则客户端调试日志会报 `REALITY Authentication: false`、服务端报 `authentication failed or validation criteria not met` 并回退到伪装目标站。
+- **XHTTP vs WS 的 ALPN 区分**：经 Cloudflare 的 **WS** 必须锁 `alpn: [http/1.1]`；升级为 **XHTTP**（`network: xhttp`、`xhttp-opts: {path, host, mode: auto}`）后应允许 `alpn: [h2, http/1.1]` 以利用 HTTP/2 多路复用。
+- **HY2 端口跳跃客户端字段**：Mihomo 使用 `ports: 40000-49999` + `hop-interval: 30`；URI 使用 `mport=40000-49999`；sing-box 使用 `server_ports: ["40000:49999"]`（冒号分隔）。
 2. **订阅响应头（主源与镜像站完全一致）**：
    - 强制 `HTTP/1.1`；
    - 返回标准大小写 `Subscription-Userinfo: upload=0; download=<used>; total=<total>`，**切勿附带 `expire=0`**（部分手机客户端看到 `expire=0` 会隐藏总量上限或判定异常）；

@@ -9,7 +9,12 @@ Komari 与私有总览看板部署读 [监控面板](observability.md)。协议�
 | 时段（当地时间） | 整形架构 | 策略要点 |
 |---|---|---|
 | 日间高带宽 / 夜间收敛 | `tc qdisc cake`（systemd + timer 切换） | `dual-dsthost` 按 IP 公平隔离 + `diffserv4` + ECN |
-| 全时段 HY2 | Hysteria2 服务端原生 `bandwidth` | 协议层平滑控速，不依赖 `CAP_NET_ADMIN`，客户端声明不可突破 |
+| 全时段 HY2 | Hysteria2 服务端原生 `bandwidth` + UDP 端口跳跃 | 协议层平滑控速 + `nftables prerouting` 重定向 `40000-49999 -> :24443` 防运营商单口 QoS |
+
+- **HY2 UDP 端口跳跃落地规范**：在 `tc` 限速脚本的 `apply|reload` 分支内幂等重建独立 `table ip <hop_table>`（`add` -> `delete` -> `nft -f -` 避免重复规则叠加），把多端口区间 `redirect to :<监听端口>`；主防火墙允许该 UDP 区间，同时保证跨进程/重载不丢失。
+- **VLESS + Vision + REALITY 与 XHTTP（Xray 26+）**：
+  - 现代直连首选 **VLESS + Vision + REALITY**（X25519 + 8 位 hex `shortId` + 高可用 TLS 1.3 H2 `dest`/`serverNames`），面板自动生成后用 `xray x25519 -i <priv>` 校验密钥配对并先以本机 Xray 客户端自测 204；
+  - CDN 回源入站（如 `:2053`）优先升级为 **XHTTP**（`network: "xhttp"`、`xhttpSettings.mode: "auto"`、`alpn: ["h2", "http/1.1"]`、`trustedXForwardedFor: ["CF-Connecting-IP", "X-Forwarded-For"]`），避免旧式 WebSocket 提示弃用与半双工瓶颈；生成器 `ensure_inbound` 需支持在入站已存在时对比并写回 `stream_settings`（包括传输协议切换与 `realitySettings` / `sockopt` 同步）。
 
 不同指标口径务必在看板与报告中明确区分：网卡月度流量（`vnstat`）、HY2 在线会话（`trafficStats` `/online`）、Xray 活跃 TCP 连接（`ss` 过滤监听端口）、近期活跃账号（`client_traffics.last_online` 3 分钟窗口）。在共享 NAT 环境下，跨协议去重仅在存在统一客户标识时才成立，否则分别列明。
 

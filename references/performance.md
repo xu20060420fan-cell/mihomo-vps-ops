@@ -14,7 +14,9 @@
 - **标准做法（Linux VPS）**：
   - 在真实外网网卡绑定 `tc qdisc cake`（参数包含 `bandwidth <档位> rtt <实测RTT> diffserv4 dual-dsthost nonat no-ack-filter raw memlimit 8mb`），通过 `dual-dsthost` 按客户端目标 IP 自动公平隔离与 ECN 显式拥塞通知替代硬丢包（排队延迟 <0.1ms、丢包率 <0.01%）。
   - 配合 `systemd` service + timer 按日间/夜间时段无损切换带宽，无需清空现有 TCP 长连接。
-- **Hysteria 2 限速**：使用服务端原生 `bandwidth: up/down <速率>`。它工作在应用层 QUIC 拥塞控制阶段，不依赖内核 `CAP_NET_ADMIN`，因此普通 VPS 与无特权容器沙盒均生效，且客户端声明无法突破服务端上限。
+- **Hysteria 2 限速与端口跳跃**：使用服务端原生 `bandwidth: up/down <速率>`。它工作在应用层 QUIC 拥塞控制阶段，不依赖内核 `CAP_NET_ADMIN`，因此普通 VPS 与无特权容器沙盒均生效，且客户端声明无法突破服务端上限。在运营商 UDP 限速场景下，配合服务端 `nftables prerouting` 端口跳跃（`40000-49999 -> :24443`）与客户端 `hop-interval: 30` 分散单流端口特征。
+- **CDN 回源从 WS 升级为 XHTTP**：对于普通 HTTPS 回源节点（如 `:2053`），从半双工 `WebSocket` 升级至 `XHTTP`（`mode: auto`，`alpn: [h2, http/1.1]`）可减少连接升级握手超时并原生复用 HTTP/2 流。
+- **preferred edge（优选域名）必须入 `fake-ip-filter`**：给 WS/XHTTP/Argo 接入公共 Cloudflare 优选域名加速时，必须把该优选域后缀加入客户端 `fake-ip-filter`，防止在本机 TUN 下触发 DNS Fake-IP 环回。
 - **无 `CAP_NET_ADMIN` 容器沙盒**：明确其 TCP 入站无法运行 `tc` 整形，依靠 HY2 原生限速 + 跨服总量配额双重约束；如改为 Cloudflare Named Tunnel 回源（`http2` 复用），还可借 Cloudflare 边缘天然平滑突发流量。
 - **小内存 VPS `sysctl` 边界**：1GB 内存机器 `tcp_rmem` / `tcp_wmem` 上限控制在 `16MB` 以内防止高并发下 OOM；整合历史零散 `/etc/sysctl.d/*.conf` 为单一终版配置避免互相覆盖。
 
