@@ -1,63 +1,54 @@
-# 服务端与监控
+# 服务端、隧道与跨服容灾
 
-Komari 部署、主题和设备展示读 [监控面板](observability.md)。协议容量、时段和队列变更读 [性能与容量](performance.md)。以下美日数值为项目预设，现场先核验。
+Komari 与私有总览看板部署读 [监控面板](observability.md)。协议容量、CAKE 时段与队列调优读 [性能与容量](performance.md)。以下数值为参考结构，现场执行前务必先核验实际配置。
 
-## HY2 与在线统计
+## HY2、`tc CAKE` 与在线统计
 
-通过用户已有 SSH 访问核对东京、洛杉矶实际主机和服务，不从旧节点标签推导机器或端口。定向检查 `systemctl` 的服务状态，`ss` 的监听，以及 `sudo nft -t list table inet xspirt_hy2_rate` 的入出站限速。核对 `date +%z` 与北京时间换算，再判断规则覆盖。检查 BBR 和默认队列用 `sysctl -n net.ipv4.tcp_congestion_control net.core.default_qdisc`，活跃网卡上的队列用 `tc qdisc show dev` 确认。
+通过授权 SSH 核对实际主机服务状态，不从旧节点名称猜测端口或单位。检查服务与监听用 `systemctl is-active` 与 `ss -tulnp`，检查队列整形用 `tc -s qdisc show dev <接口>`，核对 BBR 与默认队列用 `sysctl -n net.ipv4.tcp_congestion_control net.core.default_qdisc`。
 
-下表是用户给此项目的目标及最近一次验证的网络层规则。后续任务先复测，用户若另有最新要求则按最新值。
+| 时段（当地时间） | 整形架构 | 策略要点 |
+|---|---|---|
+| 日间高带宽 / 夜间收敛 | `tc qdisc cake`（systemd + timer 切换） | `dual-dsthost` 按 IP 公平隔离 + `diffserv4` + ECN |
+| 全时段 HY2 | Hysteria2 服务端原生 `bandwidth` | 协议层平滑控速，不依赖 `CAP_NET_ADMIN`，客户端声明不可突破 |
 
-| 北京时间 | 日本聚合 | 美国聚合 | 每公网来源 IP |
-| --- | --- | --- | --- |
-| 07:00–20:00 | 35 Mbps | 100 Mbps | 双向各 20 Mbps |
-| 20:00–次日 07:00 | 20 Mbps | 60 Mbps | 双向各 20 Mbps |
+不同指标口径务必在看板与报告中明确区分：网卡月度流量（`vnstat`）、HY2 在线会话（`trafficStats` `/online`）、Xray 活跃 TCP 连接（`ss` 过滤监听端口）、近期活跃账号（`client_traffics.last_online` 3 分钟窗口）。在共享 NAT 环境下，跨协议去重仅在存在统一客户标识时才成立，否则分别列明。
 
-两台服务器上曾以 UTC 23:00 与 12:00 为边界，内核按时间匹配，限速规则由 `xspirt-hy2-rate.service` 持久加载。同一 NAT 外网地址下的设备共享额度。核对 HY2 原生协商速率时同时辨别 Brutal 和服务器网络层策略。只有明确要求压测时才在有权使用的受控端点测吞吐和窗口切换，先估计对现有用户的影响。
+## Cloudflare Named Tunnel（容器 / 被墙 IP 救援架构）
 
-Komari 网卡吞吐、HY2 在线会话 / 客户端实例、Xray 活跃连接或近期活跃账号是不同口径。输出注明时间窗口和聚合范围。跨协议、共享 NAT 和多连场景下，需要已有且可合法使用的稳定设备标识才能去重为实际设备。3x-ui 当前连接和活跃账号可以单列展示。
+当 VPS 或无 root/systemd 容器沙盒的公网 IP 被阻断，但机器仍可出站连接 Cloudflare Edge 443 时，可不换机器直接通过 Cloudflare Named Tunnel 恢复：
 
-## 隧道与客户端探测
+1. **Xray 端回环 WebSocket 入站**：监听 `127.0.0.1:8082`（VLESS + WS + `security: none`），路径设置随机长路径（如 `/argo<随机串>`）。
+   - **关键防刷屏项**：Xray v1.8+/v25+ 的 `streamSettings.sockopt.trustedXForwardedFor` 接受的是 **受信任 HTTP 头名称数组**（`["X-Forwarded-For", "CF-Connecting-IP"]`），**切勿填写 `127.0.0.1` 等 IP 字符串**，否则每次经 Cloudflare 回源都会在日志打印 `ERROR - XRAY: common/protocol/http: ignored potentially forged "X-Forwarded-For"`。
+   - 面板或生成器修改入站配置时，`ensure_inbound` 除检查 `port` 外应同步比对 `stream_settings.sockopt`，确保重跑 `apply` 时更新能写回既有入站。
+2. **Cloudflare Zero Trust Published Application Route**：在隧道路由配置目标 `argo-region.example.com` → `http://127.0.0.1:8082`，在 Additional HTTP Settings 中将 `HTTP Host Header` 设为该区域声明的 Host（如 `region.example.com`）。
+3. **沙盒 / 无 systemd 容器运行 `cloudflared`**：
+   - 下载对应架构的 `cloudflared`（仅保留 token 在 `0600` 权限 `/etc/cloudflared/token`），切勿写入公开仓库或控制台明文历史。
+   - **强制 HTTP/2 传输**：国内或部分宿主机 NAT 环境对 UDP 7844 QUIC 不稳定或被掐断，务必设置环境变量 `TUNNEL_TRANSPORT_PROTOCOL=http2`。
+   - **参数顺序规范**：`--metrics`（或 `TUNNEL_METRICS=127.0.0.1:20243`）与 `--no-autoupdate` 属于 `tunnel` 级全局参数，必须在 `run` 子命令之前或通过环境变量传入；写在 `run` 之后会导致启动报错退出。
+   - **五路单例看门狗（无 systemd 容器）**：使用 `flock -n` 锁文件 + `trim_log`（512KB 日志截断）+ 登录 shell 钩子（`.profile` 调用后台 `setsid` 启动器），同时守护 `x-ui`、`hysteria`、30 秒 `sg-sync` 上报、SSH保活与 `cloudflared`。
+4. **分层验收与订阅隐藏策略**：
+   - 第一层查本机 `curl -s http://127.0.0.1:20243/ready` 返回 `HTTP 200` 且 `readyConnections >= 4`；
+   - 第二层查受限上报的 `meta.argo` 字段进入主控监控；
+   - 第三层由客户端经实际代理请求 `https://www.gstatic.com/generate_204` 验证返回 HTTP 204 且出口 IP 为该沙盒公网 IP。
+   - 被封锁的直连节点（Vision/TLS/HY2）在 `manifest.json` 通过 `regions_skip_nodes` 从下发订阅中暂时隐藏，但保留数据库账号与端口，日后更换干净 IP 即可一键恢复。
 
-下表是项目中已用过的定位值，运维前实时核对进程和监听。报告中不打印 `ExecStart` 全文或进程完整环境。
-
-| 地区 | 单元 | 上次指标监听 |
-| --- | --- | --- |
-| 东京 | `cloudflared-jp.service` | `127.0.0.1:20242` |
-| 洛杉矶 | `cloudflared.service` | `127.0.0.1:20241` |
-
-分三层核验。Connector 看本机 `/ready` 和 `cloudflared_tunnel_ha_connections`。有自己管理的 HTTPS 健康入口时单独检测公网边缘和源站。最后从实际 Windows 客户端验证节点。瑞典 Argo 若没有服务器权限，报告客户端结果与局限。Mihomo 测速 API 返回 503/504 表示该次测试失败，不能用作证书、运营商、Cloudflare connector 或防火墙问题的单一归因。
-
-[探测脚本](../scripts/phase3-health.py) 只接受本机控制器地址或 Windows 本地命名管道。可指定少量具体节点。Windows 控制器令牌从现有私有配置读取到进程环境 `MIHOMO_HEALTH_SECRET`，或者传私有 `--secret-file`。采样基线和生产持续监控可用不同状态文件。
-
-~~~powershell
-$pipe = [IO.Directory]::GetFiles('\\.\pipe\') |
-  Where-Object { $_ -match 'verge-mihomo-production' } | Select-Object -First 1
-$state = Join-Path $env:LOCALAPPDATA 'Xspirt\health.json'
-python -X utf8 (Join-Path $skill 'scripts\phase3-health.py') mihomo --pipe $pipe --state $state --node '日本-Vision' --node '日本-TLS'
-~~~
-
-~~~bash
-probe_dir=$(mktemp -d)
-python3 phase3-health.py tunnel --metrics http://127.0.0.1:20242 --state "$probe_dir/health.json" --label tokyo
-~~~
-
-Linux 实际部署时选权限受控的状态目录。报告的 `probe_failure_pct` 是 HTTPS 探测失败率。TCP 重传用测试连接对应的 `ss -tin`，UDP 丢包用受控端点的 UDP 测试采样。脚本按北京时间日夜分窗，至少 20 个成功样本再出 P95，至少 100 个再出 P99。限速结论至少复核相同速率、方向与两个时段。比较满载与空闲延迟，可参考项目一期的隔离 CAKE/fq_codel 工具和其报告口径。
-
-## 安装监控和恢复
-
-在用户明确要求上线后，将 `scripts/phase3-health.py` 放到 `/usr/local/libexec/xspirt/phase3-health.py`，部署 `assets/xspirt-tunnel-health@.service` 与 `.timer`。在 `/etc/xspirt/tunnel-health/<实例>.env` 设置 `METRICS=http://127.0.0.1:<实测端口>`，以及可选的受管公网健康入口 `EDGE_ARGUMENTS="--edge https://status.example.com/healthz --edge-status 204"`。先运行 `systemd-analyze verify`，再单次启动对应的服务实例查看 JSON、`/ready` 与 HA 数，最后启用定时器并检查下一次执行时间。若只是验证模板，用临时目录和只读采样，不注册 unit。
-
-先读取现有服务重启配置，本项目两台曾已设 `Restart=on-failure`。如果核对后发现缺失且已获授权，可使用 [进程恢复样板](../assets/cloudflared-restart.conf)。如明确要求调整传输，核对当前实际协议和环境变量；仅在批准的维护窗口使用对应 `cloudflared-transport-auto.conf` drop-in 小步验证，确认 connector/业务入口都恢复后收尾。现网已稳定的固定 HTTP/2 有明确用处，改变前需拿到当前网络证据。若失败，仅撤销本次 drop-in 并复测。客户端常规故障转移使用既有备用线路，AI 保持单固定出口。参考 [Cloudflare 隧道指标](https://developers.cloudflare.com/tunnel/observability/) 和 [故障排查](https://developers.cloudflare.com/tunnel/troubleshooting/)。
-
-## 跨服额度合计
+## 跨服额度合计与防清零
 
 套餐额度按「所有启用区域、所有协议的流量之和」计算，主控机房汇总各区数据后统一判定，超额同时断开该套餐在各区的账号，回落后自动恢复。
 
-- **计量对象要数据化**。清单文件里记录每个套餐在每个区的每个协议的凭据，统计与封禁都从清单推导，新增协议或新增区域自动纳入，不要维护硬编码的账号列表。账号命名统一为 `p<套餐>-<区>-<协议>`，这样跨服汇总时两边能对上同一把钥匙。
-- **主控与各区的通道要能穿透对方的接入限制**。常规 VPS 之间用受限密钥的 SSH 即可；容器与沙盒的网关常按来源 IP 或控制台登记的密钥放行，反向不一定通。这种情况下改成「从区侧主动推送到主控、主控只下发开关文件」的单向通道：区侧定时把自己的流量上报给主控，并拉取主控写的开关文件后应用。断开的生效时间由上报周期决定，通常在十几秒内。
-- **用量要能展示**。主控把每个套餐的已用与总额写成小文件放到订阅服务能读到的位置，订阅响应带 `subscription-userinfo` 头，客户端界面直接显示剩余流量。封禁或恢复后立刻重新生成订阅文件，用户下一次刷新就能看到节点变化。
-- **HY2 流量必须持久化增量账本**：Hysteria2 的 `trafficStats`（`/traffic`）仅存进程内存，重启 HY2 或重启容器/机器即归零。采集脚本必须按单调增量累加落盘（如 `hy2-ledger.json`），且在重启 HY2 改账号前先快照一次，防止超额重启后流量归零并被定时器自动解封。
-- **沙盒反向推送密钥必须受限**：存放在第三方容器沙盒内的 SSH 私钥绝不能拥有主控无限制 `root` 权限；主控 `authorized_keys` 必须加 `restrict,command="/usr/local/bin/..."` 仅允许读写收件箱状态文件；下发给沙盒的开关文件必须每次写**全量套餐状态**，避免新封禁覆盖旧封禁。
-- **备份与监控同步演进**：每日备份脚本必须覆盖额度清单（`manifest.json`）、HY2 账本（`hy2-ledger.json`）、CAKE 限速脚本与定时单元；监控探针和证书部署脚本在停用旧服务后同步移除旧服务项，防止误报或续期失败。
-- **额度执行器要幂等**：把「上次是否已封禁」落盘，远端 SSH 失败时不提前标记完成、下轮自动重试。
+- **计量对象数据化**：清单文件记录每个套餐在各区各协议的凭据（命名 `p<套餐>-<区>-<协议>`），统计与封禁从清单自动推导，新增 Argo 或其它入站自动纳入计费与开关。
+- **沙盒双向单工同步**：对不可被主控直连或权限受限的容器，改为区侧每 30 秒主动 SSH 推送到主控收件箱并全量拉回开关状态。主控端 `authorized_keys` 必须加 `restrict,command="/usr/local/bin/..."` 限定仅能读写收件箱状态目录，绝不给容器私钥主控 shell 权限。
+- **HY2 持久化增量账本**：Hysteria2 `/traffic` 仅存内存，重启服务或容器即清零；采集脚本必须维护单调增量账本（`hy2-ledger.json`），重启 HY2 变更用户清单前先采集落盘，杜绝超额后靠重启白嫖解封。
+- **额度执行器幂等性**：落盘记录当前已封禁状态，远端节点执行失败时不提前标记完成，下一周期自动重试。
+
+## 镜像同步与受限 SSH 异地备份
+
+- **订阅镜像站额度同步**：主源由 `subserver` 读取 `usage.json` 返回 `HTTP/1.1` + `Subscription-Userinfo: upload=0; download=<used>; total=<total>`（不带 `expire=0`）。镜像站同步脚本（如每 10 分钟执行）拉取 `.yaml` 时须解析主源响应头中的 `Subscription-Userinfo` 同步原子写入镜像站 `SUB_ROOT/usage.json`（属主与 `www-data` 可读权限一致），保证用户不论从主源还是镜像拉取都能正确显示剩余流量。
+- **受限 SSH 异地容灾备份**：
+  - 主控与备机日常本地快照必须包含 `/etc/x-ui/x-ui.db`（SQLite 在线 `.backup` + `PRAGMA quick_check`）、`/opt/xspirt-quota`（`manifest.json`、`hy2-ledger.json`）、`/etc/hysteria`、`/etc/cloudflared`、`/usr/local/sbin/xspirt-hy2-rate` 与备份/同步脚本本身。
+  - **异地拉取密钥最小权限**：在备机生成专用 Ed25519 密钥对，主控 `authorized_keys` 绑定 `from="<备机IP>",restrict,command="/usr/local/bin/backup-export.sh"`；导出脚本校验 `SSH_ORIGINAL_COMMAND`（仅放行预设指令 `export`，其余输出 `denied` 并以非零退出）并输出最新校验合格的 `.tar.gz`。
+  - **管道防吞与完整性校验**：备机拉取脚本调用 SSH 时务必加 `ssh -n`（防止批量脚本或管道运行吃掉标准输入），落地前先用 `tar -tzf` 验证关键数据库与清单文件完整存在，通过后再原子 `mv` 并保留最近 3 份。
+
+## 隧道探测脚本与 systemd 监控模板
+
+在需要独立指标与健康定时器时，可参考 [探测脚本](../scripts/phase3-health.py)、`assets/xspirt-tunnel-health@.service` / `.timer` 与 `assets/cloudflared-restart.conf`；调整 `cloudflared` 传输前先采样验证，不要覆盖已稳定跑通的 HTTP/2 配置。相关官方说明见 [Cloudflare 隧道指标](https://developers.cloudflare.com/tunnel/observability/)。

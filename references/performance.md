@@ -1,29 +1,31 @@
-# 性能、限速、并发与容量
+# 性能、限速、并发与延迟优化
 
-## 先测后调
+## 先隔离路径再测延迟
 
-**测量前先排除双层代理。** 本机开着 TUN 且 DNS 走 fake-ip 时，任何直连探测都会被套上第二层代理，量到的是两跳叠加的假延迟。做单跳测量先给目标 IP 加一条绕过 TUN 的路由，或临时停用 TUN；测量完把临时路由撤掉，否则该 IP 会长期绕过代理。
+**测量前先排除本机 TUN 二层套娃。** 本机开启 Clash/Mihomo TUN 且 DNS 走 `fake-ip` 时，直接面向节点的 TLS/HTTP 探测若未放行目标地址，会被内核再次套进当前代理，产生“两跳叠加高延迟”或周期性握手失败（常见特征：`SSL: UNEXPECTED_EOF_WHILE_READING`，而从境外机直连同一端口则 20/20 全通）。
 
-**绕过 TUN 的路由要同时覆盖被测节点 IP 和探测目标 IP。** 只给探测目标加路由、节点 IP 仍走 TUN 时，握手阶段被套进第二层代理，表现为真实请求成功率 4/6 到 5/6、延迟测试 0/6 到 1/6，失败特征是客户端侧 `SSL: UNEXPECTED_EOF_WHILE_READING`。这种失败看起来像服务端不稳定，判别办法是换一台不经 TUN 的机器直连同一端口做 TLS 握手：直连 20/20 全通说明服务端正常，问题在测量路径；给节点 IP 也加上绕过路由后，本机成功率回到 6/6。节点 IP 的绕过路由要长期保留，客户端连节点本身也走这条直连；只有探测目标的临时路由测完撤掉。
-
-在相同协议、目标、方向、客户端上记空闲和满载 RTT、成功率、P50/P95/P99、吞吐、CPU、内存和速率限制计数。分别测白天/晚高峰和上传/下载。HTTPS 探测失败率、QUIC/UDP 丢包和 TCP 重传用不同指标。大量吞吐测试使用受控目标和经同意的窗口。隔离结果与线上结果分别记录。
-
-- BDP（字节）等于实测瓶颈速率（bit/s）乘 RTT（秒）再除以 8。10 Mbps、50 ms 的 BDP 约 62.5 KB。15 Mbps、250 ms 约 468.75 KB。结合并发、窗口自动调节和空闲内存决定上限。32 MB 缓冲上限或 `tcp_slow_start_after_idle=0` 是待验证试验项，先留基线、现网连接和恢复方法。
-- TCP 的 BBR 与当前绑定的队列分别核对；`net.core.default_qdisc` 只显示默认配置。Linux TCP 参数的收益与 HY2 的 QUIC 独立验证。HTB+fq_codel 与 CAKE 可在隔离节点比较，再选择合适的整形速率和载荷。记录单用户峰值和多用户是否能共用空闲带宽。
-- PMTU 下降、图片半载和 UDP 断流分开排查。先用 `tracepath`、IPv4 不分片测试或自有双栈端点比对。为中转/PPPoE 决定是否需要 MSS 钳制时只改需要转发的接口和方向，保留 ICMP PTB/Fragmentation Needed。MTU 改动记录原值，测低速、满载及路径变化。
-- 低内存环境先实测进程 RSS、并发和 GC/交换分区峰值，再评估 Go 内存控制（`GOMEMLIMIT`、`GOGC`）、swap 或日志轮转。Xray/Sing-box 或新传输用同一配置条件比较，选已有客户端能兼容的版本，逐台维护。单次小样本适合发现异常，容量承诺需要代表性并发复测。
+- 判断方法：从与本机不同出口的机器直连同 IP:端口做 20 次 TLS 握手；若直连全通而本机偶发断流，根因在测量路径（TUN 劫持或本地网络），而非服务端或 fallback。
+- 实测各 Cloudflare 优选域名/回源入口时，注意不要把 Cloudflare 共享 Anycast IP 当作单节点 IP 永久写死直连路由。
 
 ## 限速架构：`tc CAKE` 公平整形 + HY2 原生限速（严禁 TCP 硬丢包）
 
-- **限速归服务端所有，与客户端订阅无关。** 换订阅、换客户端、重新拉取订阅，都不会改变服务器上的整形规则；订阅里写的 `up`/`down` 只是客户端侧的自我声明，能不能被突破由服务端决定。
-- **为什么禁止用 `nftables limit rate over ... burst 64KB drop` 给 TCP 限速**：`nftables` 属于防火墙无状态硬丢包（Policing），在 200ms+ 国际链路上 64KB 远小于正常 BDP（~550KB），实测下载 40MB 会硬丢 73MB（丢包率 >63%），触发严重 TCP RTO 延迟飙升并白烧 VPS 流量。
-- **推荐做法（Linux VPS）**：在出口网卡使用 **`tc qdisc cake`**（`bandwidth <日/夜档位> rtt <实测RTT> diffserv4 dual-dsthost nonat no-ack-filter raw memlimit 8mb`），通过 `dual-dsthost` 按目标 IP 自动公平隔离并用 ECN 显式拥塞通知替代硬丢包（实测平均排队延迟 <0.1ms、丢包率 <0.01%），配合 systemd timer 按日夜时段无损切换带宽。
-- **Hysteria2 限速**：保留服务端原生 `bandwidth: up/down <速率>`（协议层平滑控速，客户端声明无法突破，且在无 `CAP_NET_ADMIN` 的容器沙盒同样生效）。容器沙盒无内核限速权限时，明确记录其 TCP 不限速（仅受总量额度约束）。
-- **小内存 VPS `sysctl` 边界**：1GB 内存机器 `tcp_rmem/wmem` 上限控制在 `16MB` 以内防 OOM，合并重复 `99-*.conf` 避免互相覆盖，并核对活跃网卡真实 `tc qdisc`（不能只看 `default_qdisc`）。
-- 时段设置记录用户时区、夏令时影响、服务器 UTC、开始/结束、上下行。核对命中的链、监听端口、NAT/重定向前后位置、计数器、边界时间、IPv4/IPv6 和开机加载。示例现场值见 [历史](project-history.md)。可用 `nft -c -f` 检查候选语法，安排变更前后的并发对照和备份恢复。
-- 单设备的预算可采用每设备独立账号和按账号管理的能力。单公网 IP 上限是粗粒度替代，共用 NAT 的设备共享。有多人共享节点时才按协商方案做并发、IP 限制、删除旧订阅或分配公平队列。日志仅留必要脱敏时间、账号标识和流量，设保留期限。
-- 已有端口跳跃线路先核对真实监听、受管 UDP 端口、会话超时、续连间隔、NAT 和每段是否受预期限速。历史提出 60 秒和约 35 Mbps，可以作为待测设定；先保留可回退的固定端口。QUIC idle、应用 keepalive 和 UDP 映射寿命分别验收。
-- 固定 AI 默认直接走已验证的单一登录出口。链式或多跳会叠加路由、拥塞与故障点；用独立 profile 比对目标首包、重传及登录稳定性。批量下载的一致性哈希按目的地址分配，单个连接仍由一个出口承载。实时 UDP 先把连接建立、P95、P99 和重连分开评估。
-- NAT 映射用同一 UDP socket 对不同受控目标记录外部映射；出站和入站过滤分别看。STUN 成功可验证这一流量往返，游戏和 WebRTC 还需要真实应用验收。
+- **限速归服务端所有，与客户端订阅无关。** 订阅文件里的 `up`/`down` 仅是客户端自我声明；真正生效且防绕过的是服务端内核队列与协议层带宽控制。
+- **严禁使用 `nftables limit rate over ... burst 64KB drop` 对 TCP 限速**：在 150–250ms 国际链路上，64KB burst 远小于单个连接的 BDP（带宽延迟积 ≈ 450–550KB），无状态硬丢包实测会导致 >63% 丢包、反复触发 TCP RTO 延迟暴涨并白白消耗数倍服务端流量。
+- **标准做法（Linux VPS）**：
+  - 在真实外网网卡绑定 `tc qdisc cake`（参数包含 `bandwidth <档位> rtt <实测RTT> diffserv4 dual-dsthost nonat no-ack-filter raw memlimit 8mb`），通过 `dual-dsthost` 按客户端目标 IP 自动公平隔离与 ECN 显式拥塞通知替代硬丢包（排队延迟 <0.1ms、丢包率 <0.01%）。
+  - 配合 `systemd` service + timer 按日间/夜间时段无损切换带宽，无需清空现有 TCP 长连接。
+- **Hysteria 2 限速**：使用服务端原生 `bandwidth: up/down <速率>`。它工作在应用层 QUIC 拥塞控制阶段，不依赖内核 `CAP_NET_ADMIN`，因此普通 VPS 与无特权容器沙盒均生效，且客户端声明无法突破服务端上限。
+- **无 `CAP_NET_ADMIN` 容器沙盒**：明确其 TCP 入站无法运行 `tc` 整形，依靠 HY2 原生限速 + 跨服总量配额双重约束；如改为 Cloudflare Named Tunnel 回源（`http2` 复用），还可借 Cloudflare 边缘天然平滑突发流量。
+- **小内存 VPS `sysctl` 边界**：1GB 内存机器 `tcp_rmem` / `tcp_wmem` 上限控制在 `16MB` 以内防止高并发下 OOM；整合历史零散 `/etc/sysctl.d/*.conf` 为单一终版配置避免互相覆盖。
 
-参阅 [Hysteria 服务端参数](https://v2.hysteria.network/docs/advanced/Full-Server-Config/)。已有一期、二期对照脚本优先从用户指定的工作区取得，以当前机器的版本和接口运行隔离试验。
+## Cloudflare 节点延迟调优
+
+- **优选接入 vs 直连域名**：在客户端配置中通过 `cf_edge` 覆盖 `server` 地址并保持原 `servername`/WS `Host`（详见 [客户端规范](client.md)），常可将亚太 Argo 回源延迟从 350–450ms 降至 200–260ms；但不同端口（443 vs 2053）回源路径不同，上线时必须逐节点复测冷启动与稳态延迟，确保不劣于直连域名。
+- **Cloudflared HTTP/2 长连接**：`cloudflared` 在容器或高丢包跨境线路上易因 UDP/QUIC 抖动频繁掉线重连，配置 `TUNNEL_TRANSPORT_PROTOCOL=http2` 后 4 条边缘 HA 连接可保持长期稳定，避免应用侧偶发 502/504。
+
+## AI 固定出口与链式禁忌
+
+- 固定住宅 IP（AI 专线）应由落地主控出站规则直达上游 SOCKS5，同时将容易误判地区跳转的通用域名（如核心验证/静态检测域名）从住宅 IP 规则中分流直连机房出口，兼顾风控干净度与首包速度。
+- 到期日管理应写入监控看板自动预警（详见 [监控与总览看板](observability.md)），防止住宅 IP 过期导致专线静默失效。
+
+参阅 [Hysteria 服务端参数](https://v2.hysteria.network/docs/advanced/Full-Server-Config/)。
